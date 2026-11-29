@@ -4,6 +4,8 @@ param(
     [ValidateSet('', 'System', 'Dedicated')]
     [string]$Mode = '',
     [string]$ExePath = '',
+    [string]$ExtraArgs = '',
+    [switch]$NoPreserveArgs,
     [switch]$SkipProxyCheck,
     [switch]$NonInteractive
 )
@@ -160,6 +162,61 @@ function Find-AntigravityExe {
     }
 
     return $null
+}
+
+function Extract-CustomLaunchArgs {
+    param(
+        [string]$TargetPath,
+        [string]$RawArguments
+    )
+    $leaf = if ($TargetPath) { [System.IO.Path]::GetFileName($TargetPath.Trim().Trim('"')) } else { '' }
+    $argsText = if ($null -ne $RawArguments) { [string]$RawArguments } else { '' }
+    if ($leaf -ieq 'Antigravity.exe') {
+        return $argsText.Trim()
+    }
+    if (($leaf -ieq 'wscript.exe' -or $leaf -ieq 'cscript.exe') -and
+        $argsText -match '^\s*(?:"[^"]*launch-with-sysproxy\.vbs"|[^\s"]*launch-with-sysproxy\.vbs)\s*(.*)$') {
+        return $Matches[1].Trim()
+    }
+    return ''
+}
+
+function Merge-LaunchArgs {
+    param([string[]]$ArgChunks)
+    $tokens = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $hasRemoteDebugPort = $false
+    $tokenRegex = [regex]'(?:"(?:\\.|[^"\\])*"|''[^'']*''|\S)+'
+
+    foreach ($chunk in $ArgChunks) {
+        if ([string]::IsNullOrWhiteSpace($chunk)) { continue }
+        $tokenMatches = $tokenRegex.Matches($chunk)
+        for ($idx = 0; $idx -lt $tokenMatches.Count; $idx++) {
+            $tok = $tokenMatches[$idx].Value
+            if (-not $tok) { continue }
+            if ($tok -match '^--remote-debugging-port(?:=|$)') {
+                $normalized = $tok
+                if ($tok -eq '--remote-debugging-port' -and ($idx + 1) -lt $tokenMatches.Count) {
+                    $nextTok = $tokenMatches[$idx + 1].Value
+                    if ($nextTok -match '^["'']?\d+["'']?$') {
+                        $portVal = $nextTok.Trim('"', "'")
+                        $normalized = "--remote-debugging-port=$portVal"
+                        $idx++
+                    }
+                }
+                if ($hasRemoteDebugPort) { continue }
+                $hasRemoteDebugPort = $true
+                if ($seen.Add($normalized)) {
+                    $tokens.Add($normalized)
+                }
+                continue
+            }
+            if ($seen.Add($tok)) {
+                $tokens.Add($tok)
+            }
+        }
+    }
+    return ($tokens -join ' ')
 }
 
 Write-Host '=== Antigravity Proxy Setup ===' -ForegroundColor Cyan
@@ -552,13 +609,33 @@ End If
 UpdateSettingsJson appData & "\Antigravity\User\settings.json", proxyUrlForJson
 UpdateSettingsJson appData & "\Antigravity IDE\User\settings.json", proxyUrlForJson
 
+Function FormatCmdArg(rawArg)
+    Dim s, reQuote, reTrail
+    s = CStr(rawArg)
+    If Len(s) = 0 Or InStr(s, " ") > 0 Or InStr(s, vbTab) > 0 Or InStr(s, """") > 0 Then
+        Set reQuote = New RegExp
+        reQuote.Pattern = "(\\*)" & """"
+        reQuote.Global = True
+        s = reQuote.Replace(s, "$1$1\""")
+
+        Set reTrail = New RegExp
+        reTrail.Pattern = "(\\*)$"
+        reTrail.Global = False
+        s = reTrail.Replace(s, "$1$1")
+
+        FormatCmdArg = """" & s & """"
+    Else
+        FormatCmdArg = s
+    End If
+End Function
+
 exePath = __EXE_EXPR__
 cmd = """" & exePath & """"
 hasProxyFlag = False
 For i = 0 To WScript.Arguments.Count - 1
     arg = WScript.Arguments(i)
     If LCase(Left(arg, 14)) = "--proxy-server" Then hasProxyFlag = True
-    cmd = cmd & " """ & arg & """"
+    cmd = cmd & " " & FormatCmdArg(arg)
 Next
 
 If Len(dedicatedHostPort) > 0 And Not hasProxyFlag Then
@@ -590,10 +667,39 @@ if ((Test-Path -LiteralPath $startMenuLnk) -and -not (Test-Path -LiteralPath "$s
 }
 
 $sh = New-Object -ComObject WScript.Shell
+$argChunks = New-Object System.Collections.Generic.List[string]
+if (-not [string]::IsNullOrWhiteSpace($ExtraArgs)) {
+    $argChunks.Add($ExtraArgs)
+}
+if (-not $NoPreserveArgs) {
+    foreach ($existingPath in @($startMenuLnk, $desktopLnk)) {
+        if (Test-Path -LiteralPath $existingPath) {
+            try {
+                $existingSc = $sh.CreateShortcut($existingPath)
+                $extracted = Extract-CustomLaunchArgs -TargetPath ([string]$existingSc.TargetPath) -RawArguments ([string]$existingSc.Arguments)
+                if ($extracted) { $argChunks.Add($extracted) }
+            } catch {}
+        }
+    }
+    try {
+        $uriCmd = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\antigravity\shell\open\command' -ErrorAction SilentlyContinue).'(default)'
+        if ($uriCmd -and $uriCmd -match '(?:^|\s)(--remote-debugging-port(?:=\S+|\s+\d+)?)') {
+            $argChunks.Add($Matches[1])
+        }
+    } catch {}
+    if ($env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\config\plugins\usage-monitor'))) {
+        $argChunks.Add('--remote-debugging-port=0')
+    }
+}
+$mergedExtraArgs = Merge-LaunchArgs -ArgChunks $argChunks.ToArray()
+$finalShortcutArgs = if ($mergedExtraArgs) { "`"$vbsPath`" $mergedExtraArgs" } else { "`"$vbsPath`"" }
+$sysDir = [Environment]::GetFolderPath('System')
+$wscriptExe = if ($sysDir) { Join-Path $sysDir 'wscript.exe' } else { 'C:\Windows\System32\wscript.exe' }
+
 foreach ($path in @($startMenuLnk, $desktopLnk)) {
     $lnk = $sh.CreateShortcut($path)
-    $lnk.TargetPath = 'C:\Windows\System32\wscript.exe'
-    $lnk.Arguments = "`"$vbsPath`""
+    $lnk.TargetPath = $wscriptExe
+    $lnk.Arguments = $finalShortcutArgs
     $lnk.WorkingDirectory = $appDir
     $lnk.IconLocation = "$exe,0"
     $lnk.Description = 'Antigravity'
@@ -606,6 +712,9 @@ Write-Host '=== Setup Complete ===' -ForegroundColor Green
 Write-Host "  Antigravity : $exe"
 Write-Host "  Proxy Mode  : $modeDisplay"
 Write-Host "  Launcher VBS: $vbsPath"
+if ($mergedExtraArgs) {
+    Write-Host "  Extra Args  : $mergedExtraArgs"
+}
 Write-Host "  Start Menu  : $startMenuLnk"
 Write-Host "  Desktop     : $desktopLnk"
 Write-Host 'Tip: If Antigravity is currently running, Quit it from the system tray icon, then relaunch via the shortcut.' -ForegroundColor Cyan

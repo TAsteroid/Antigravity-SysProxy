@@ -10,7 +10,7 @@ A **self-contained, non-destructive** one-click setup tool for Antigravity on Wi
 
 | File | Description |
 | :--- | :--- |
-| `install.ps1` | **Self-contained one-click installer** (embeds the VBS launcher internally, so copying `install.ps1` alone to another PC is enough):<br>1. Auto-detects `Antigravity.exe` (checks `-ExePath`, existing shortcuts, running processes, Uninstall registry keys, default/common directories, and `PATH`, with manual input fallback);<br>2. Inspects Windows system proxy status (`ProxyEnable` / `ProxyServer` / `AutoConfigURL`), tests TCP reachability, and scans common local proxy ports (`7890`, `7897`, `7891`, `10809`, `10808`, `1080`, `1081`, `8080`, `8888`, `20171`, `2080`);<br>3. Lets you choose between **Mode 1: Follow Windows System Proxy** and **Mode 2: Dedicated Proxy for Antigravity Only**, supporting either a port number (e.g. `7890`) or a custom `IP:Port` (e.g. `192.168.1.10:7890`);<br>4. Generates `%APPDATA%\Antigravity\launch-with-sysproxy.vbs`;<br>5. Backs up the existing Start Menu shortcut (`.bak`) and creates updated `Antigravity.lnk` shortcuts on both Desktop and Start Menu. |
+| `install.ps1` | **Self-contained one-click installer** (embeds the VBS launcher internally, so copying `install.ps1` alone to another PC is enough):<br>1. Auto-detects `Antigravity.exe` (checks `-ExePath`, existing shortcuts, running processes, Uninstall registry keys, default/common directories, and `PATH`, with manual input fallback);<br>2. Inspects Windows system proxy status (`ProxyEnable` / `ProxyServer` / `AutoConfigURL`), tests TCP reachability, and scans common local proxy ports (`7890`, `7897`, `7891`, `10809`, `10808`, `1080`, `1081`, `8080`, `8888`, `20171`, `2080`);<br>3. Lets you choose between **Mode 1: Follow Windows System Proxy** and **Mode 2: Dedicated Proxy for Antigravity Only**, supporting either a port number (e.g. `7890`) or a custom `IP:Port` (e.g. `192.168.1.10:7890`);<br>4. Generates `%APPDATA%\Antigravity\launch-with-sysproxy.vbs`;<br>5. Backs up the existing Start Menu shortcut (`.bak`) and creates updated `Antigravity.lnk` shortcuts on both Desktop and Start Menu while preserving existing launch flags (such as `--remote-debugging-port=0` from `antigravity-usage-monitor`). |
 | `launch-with-sysproxy.vbs` | Dynamic proxy launcher script (automatically written to `%APPDATA%\Antigravity\` by `install.ps1`; a standalone copy is included here for reference). Sets `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`, **non-destructively merges** the proxy keys into `settings.json`, passes `--proxy-server` in Dedicated mode, and starts `Antigravity.exe`. |
 | `README.md` | English documentation (this file). |
 | `README.zh-CN.md` | Simplified Chinese documentation. |
@@ -48,6 +48,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -ExePath "D:\Apps\Antigra
 
 # Skip proxy prompts and follow existing Windows system proxy
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -SkipProxyCheck -NonInteractive
+
+# Explicitly append/keep extra Antigravity launch flags (or pass -NoPreserveArgs to ignore old shortcut flags)
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -ExtraArgs "--remote-debugging-port=0"
 ```
 
 ### 3. Launch & Verify
@@ -60,6 +63,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -SkipProxyCheck -NonInter
    When syncing `%APPDATA%\Antigravity\User\settings.json` and `%APPDATA%\Antigravity IDE\User\settings.json`, existing themes, fonts, extension settings, and `//` comments are preserved; only `http.proxy`, `http.proxySupport`, and `http.proxyStrictSSL` are updated or inserted (created fresh if missing).
 2. **Portable across usernames and install paths**:
    No hardcoded usernames, with automatic detection for custom `Antigravity.exe` locations.
+3. **Preserves plugin and custom launch arguments**:
+   Automatically preserves flags from existing shortcuts/plugins (such as `--remote-debugging-port=0` used by `antigravity-usage-monitor`) during setup/reinstall, and cleanly forwards CLI flags through `launch-with-sysproxy.vbs` without unnecessary quoting.
 
 ## Notes & Uninstall / Restore
 

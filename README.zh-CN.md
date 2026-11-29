@@ -10,7 +10,7 @@
 
 | 文件 | 作用 |
 | :--- | :--- |
-| `install.ps1` | **自包含一键安装脚本**（已内嵌启动脚本逻辑，单独拷贝这一份 `.ps1` 文件到别的电脑也能运行）：<br>1. 自动检测 `Antigravity.exe` 安装位置（依次检查 `-ExePath`、已有快捷方式、运行进程、卸载注册表、默认/常见目录与 `PATH`，未找到时支持手动输入）；<br>2. 自动检测当前 Windows 系统代理状态与端口连通性，并扫描本地常见代理端口（`7890`、`7897`、`7891`、`10809`、`10808`、`1080`、`1081`、`8080`、`8888`、`20171`、`2080`）；<br>3. 让用户自由选择 **模式 1（跟随系统代理）** 或 **模式 2（仅 Antigravity 单独走代理）**，并支持填写纯端口号（如 `7890`）或自定义 `IP:端口`（如 `192.168.1.10:7890`）；<br>4. 生成 `%APPDATA%\Antigravity\launch-with-sysproxy.vbs`；<br>5. 备份原开始菜单快捷方式（`.bak`），并在桌面与开始菜单生成新的 `Antigravity.lnk`。 |
+| `install.ps1` | **自包含一键安装脚本**（已内嵌启动脚本逻辑，单独拷贝这一份 `.ps1` 文件到别的电脑也能运行）：<br>1. 自动检测 `Antigravity.exe` 安装位置（依次检查 `-ExePath`、已有快捷方式、运行进程、卸载注册表、默认/常见目录与 `PATH`，未找到时支持手动输入）；<br>2. 自动检测当前 Windows 系统代理状态与端口连通性，并扫描本地常见代理端口（`7890`、`7897`、`7891`、`10809`、`10808`、`1080`、`1081`、`8080`、`8888`、`20171`、`2080`）；<br>3. 让用户自由选择 **模式 1（跟随系统代理）** 或 **模式 2（仅 Antigravity 单独走代理）**，并支持填写纯端口号（如 `7890`）或自定义 `IP:端口`（如 `192.168.1.10:7890`）；<br>4. 生成 `%APPDATA%\Antigravity\launch-with-sysproxy.vbs`；<br>5. 备份原开始菜单快捷方式（`.bak`），并在桌面与开始菜单生成新的 `Antigravity.lnk`（自动保留已有插件或自定义启动参数，例如 `antigravity-usage-monitor` 所需的 `--remote-debugging-port=0`）。 |
 | `launch-with-sysproxy.vbs` | 代理启动脚本（由 `install.ps1` 自动生成到 `%APPDATA%\Antigravity\`，此处保留一份独立副本便于查看）：注入 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`，以**非覆盖合并方式**同步 `settings.json`，在独立模式下还会附加 `--proxy-server` 启动 `Antigravity.exe`。 |
 | `README.md` | 英文使用指南。 |
 | `README.zh-CN.md` | 简体中文使用指南（本文件）。 |
@@ -48,6 +48,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -ExePath "D:\Apps\Antigra
 
 # 跳过代理设置检查，仅按跟随系统代理模式安装启动器与快捷方式
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -SkipProxyCheck -NonInteractive
+
+# 显式追加自定义启动参数（如不需要保留旧快捷方式里的参数，可附加 -NoPreserveArgs）
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -ExtraArgs "--remote-debugging-port=0"
 ```
 
 ### 3. 启动与验证
@@ -62,6 +65,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -SkipProxyCheck -NonInter
    输入纯数字（如 `7890`）自动按 `127.0.0.1:7890` 处理；输入 `192.168.1.10:7890` 可直接连接局域网设备或虚拟机宿主机代理。
 3. **自动适配不同电脑的用户名和安装路径**：
    不写死用户名，且支持自动探测非默认安装位置的 `Antigravity.exe`。
+4. **兼容插件与自定义启动参数**：
+   安装或重跑配置时会自动继承并去重保留已有启动参数（如 `antigravity-usage-monitor` 依赖的 `--remote-debugging-port=0`），`launch-with-sysproxy.vbs` 也会原样转发常规启动开关给 `Antigravity.exe`。
 
 ## 注意事项与还原方法
 

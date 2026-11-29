@@ -207,13 +207,33 @@ End If
 UpdateSettingsJson appData & "\Antigravity\User\settings.json", proxyUrlForJson
 UpdateSettingsJson appData & "\Antigravity IDE\User\settings.json", proxyUrlForJson
 
+Function FormatCmdArg(rawArg)
+    Dim s, reQuote, reTrail
+    s = CStr(rawArg)
+    If Len(s) = 0 Or InStr(s, " ") > 0 Or InStr(s, vbTab) > 0 Or InStr(s, """") > 0 Then
+        Set reQuote = New RegExp
+        reQuote.Pattern = "(\\*)" & """"
+        reQuote.Global = True
+        s = reQuote.Replace(s, "$1$1\""")
+
+        Set reTrail = New RegExp
+        reTrail.Pattern = "(\\*)$"
+        reTrail.Global = False
+        s = reTrail.Replace(s, "$1$1")
+
+        FormatCmdArg = """" & s & """"
+    Else
+        FormatCmdArg = s
+    End If
+End Function
+
 exePath = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe")
 cmd = """" & exePath & """"
 hasProxyFlag = False
 For i = 0 To WScript.Arguments.Count - 1
     arg = WScript.Arguments(i)
     If LCase(Left(arg, 14)) = "--proxy-server" Then hasProxyFlag = True
-    cmd = cmd & " """ & arg & """"
+    cmd = cmd & " " & FormatCmdArg(arg)
 Next
 
 If Len(dedicatedHostPort) > 0 And Not hasProxyFlag Then
