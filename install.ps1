@@ -1,9 +1,12 @@
 param(
+    [ValidateSet('', 'Antigravity', 'Gemini', 'All')]
+    [string]$App = '',
     [int]$Port = 0,
     [string]$ProxyAddress = '',
     [ValidateSet('', 'System', 'Dedicated')]
     [string]$Mode = '',
     [string]$ExePath = '',
+    [string]$GeminiExePath = '',
     [string]$ExtraArgs = '',
     [switch]$NoPreserveArgs,
     [switch]$SkipProxyCheck,
@@ -85,41 +88,75 @@ function Resolve-ProxyInput {
     return $null
 }
 
-function Find-AntigravityExe {
-    param([string]$HintPath)
+function Normalize-DetectedExePath {
+    param(
+        [string]$CandidatePath,
+        [hashtable]$AppSpec
+    )
+    if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -ErrorAction SilentlyContinue)) {
+        return $null
+    }
+    $resolved = (Resolve-Path -LiteralPath $CandidatePath).Path
+    if ($AppSpec.PreferParentStub) {
+        $dir = Split-Path -Parent $resolved
+        $dirLeaf = Split-Path -Leaf $dir
+        if ($dirLeaf -match '^app-[0-9]') {
+            $parentDir = Split-Path -Parent $dir
+            if ($parentDir) {
+                $parentStub = Join-Path $parentDir $AppSpec.ExeName
+                if (Test-Path -LiteralPath $parentStub -ErrorAction SilentlyContinue) {
+                    return (Resolve-Path -LiteralPath $parentStub).Path
+                }
+            }
+        }
+    }
+    return $resolved
+}
+
+function Find-AppExe {
+    param(
+        [hashtable]$AppSpec,
+        [string]$HintPath
+    )
+
+    $exeName = $AppSpec.ExeName
 
     if (-not [string]::IsNullOrWhiteSpace($HintPath)) {
         $p = $HintPath.Trim().Trim('"')
         if ((Test-Path -LiteralPath $p) -and ((Get-Item -LiteralPath $p).PSIsContainer)) {
-            $p = Join-Path $p 'Antigravity.exe'
+            $p = Join-Path $p $exeName
         }
-        if (Test-Path -LiteralPath $p) { return (Resolve-Path -LiteralPath $p).Path }
-        throw "Provided ExePath does not exist: $HintPath"
+        $normalized = Normalize-DetectedExePath -CandidatePath $p -AppSpec $AppSpec
+        if ($normalized) { return $normalized }
+        throw "Provided path for $($AppSpec.DisplayName) does not exist: $HintPath"
     }
 
     $sh = New-Object -ComObject WScript.Shell
-    $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+    $startMenuDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' } else { '' }
     $desktopDir = [Environment]::GetFolderPath('Desktop')
-    $shortcutCandidates = @(
-        (Join-Path $startMenuDir 'Antigravity.lnk.bak'),
-        (Join-Path $startMenuDir 'Antigravity.lnk'),
-        (Join-Path $desktopDir 'Antigravity.lnk')
-    )
+    $shortcutCandidates = @()
+    if ($startMenuDir) {
+        $shortcutCandidates += (Join-Path $startMenuDir "$($AppSpec.ShortcutName).bak")
+        $shortcutCandidates += (Join-Path $startMenuDir $AppSpec.ShortcutName)
+    }
+    if ($desktopDir) {
+        $shortcutCandidates += (Join-Path $desktopDir $AppSpec.ShortcutName)
+    }
     foreach ($lnkPath in $shortcutCandidates) {
-        if (Test-Path -LiteralPath $lnkPath) {
+        if (Test-Path -LiteralPath $lnkPath -ErrorAction SilentlyContinue) {
             try {
                 $t = $sh.CreateShortcut($lnkPath).TargetPath
-                if ($t -and ($t -like '*\Antigravity.exe') -and (Test-Path -LiteralPath $t)) {
-                    return $t
+                if ($t -and ($t -like "*\$exeName") -and (Test-Path -LiteralPath $t -ErrorAction SilentlyContinue)) {
+                    return (Normalize-DetectedExePath -CandidatePath $t -AppSpec $AppSpec)
                 }
             } catch {}
         }
     }
 
     try {
-        $proc = Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($proc -and $proc.Path -and (Test-Path -LiteralPath $proc.Path)) {
-            return $proc.Path
+        $proc = Get-Process -Name $AppSpec.ProcessName -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($proc -and $proc.Path -and (Test-Path -LiteralPath $proc.Path -ErrorAction SilentlyContinue)) {
+            return (Normalize-DetectedExePath -CandidatePath $proc.Path -AppSpec $AppSpec)
         }
     } catch {}
 
@@ -130,35 +167,33 @@ function Find-AntigravityExe {
     )
     foreach ($regPath in $uninstallPaths) {
         try {
-            $entries = Get-ItemProperty $regPath -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*Antigravity*' }
+            $entries = Get-ItemProperty $regPath -ErrorAction SilentlyContinue | Where-Object $AppSpec.UninstallFilter
             foreach ($e in $entries) {
                 if ($e.InstallLocation) {
-                    $c = Join-Path $e.InstallLocation.Trim('"') 'Antigravity.exe'
-                    if (Test-Path -LiteralPath $c) { return $c }
+                    $c = Join-Path $e.InstallLocation.Trim('"') $exeName
+                    if (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue) {
+                        return (Normalize-DetectedExePath -CandidatePath $c -AppSpec $AppSpec)
+                    }
                 }
                 if ($e.DisplayIcon) {
-                    $iconPath = ($e.DisplayIcon -split ',')[0].Trim('"')
-                    if (($iconPath -like '*\Antigravity.exe') -and (Test-Path -LiteralPath $iconPath)) {
-                        return $iconPath
+                    $iconPath = ($e.DisplayIcon -split ',')[0].Trim().Trim('"')
+                    if (($iconPath -like "*\$exeName") -and (Test-Path -LiteralPath $iconPath -ErrorAction SilentlyContinue)) {
+                        return (Normalize-DetectedExePath -CandidatePath $iconPath -AppSpec $AppSpec)
                     }
                 }
             }
         } catch {}
     }
 
-    $commonPaths = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
-        (Join-Path $env:ProgramFiles 'Antigravity\Antigravity.exe'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Antigravity\Antigravity.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Antigravity\Antigravity.exe')
-    )
-    foreach ($c in $commonPaths) {
-        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+    foreach ($c in $AppSpec.CommonPaths) {
+        if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) {
+            return (Normalize-DetectedExePath -CandidatePath $c -AppSpec $AppSpec)
+        }
     }
 
-    $cmd = Get-Command 'Antigravity.exe' -ErrorAction SilentlyContinue
-    if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)) {
-        return $cmd.Source
+    $cmd = Get-Command $exeName -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source -ErrorAction SilentlyContinue)) {
+        return (Normalize-DetectedExePath -CandidatePath $cmd.Source -AppSpec $AppSpec)
     }
 
     return $null
@@ -167,11 +202,12 @@ function Find-AntigravityExe {
 function Extract-CustomLaunchArgs {
     param(
         [string]$TargetPath,
-        [string]$RawArguments
+        [string]$RawArguments,
+        [string]$ExeName = 'Antigravity.exe'
     )
     $leaf = if ($TargetPath) { [System.IO.Path]::GetFileName($TargetPath.Trim().Trim('"')) } else { '' }
     $argsText = if ($null -ne $RawArguments) { [string]$RawArguments } else { '' }
-    if ($leaf -ieq 'Antigravity.exe') {
+    if ($leaf -ieq $ExeName) {
         return $argsText.Trim()
     }
     if (($leaf -ieq 'wscript.exe' -or $leaf -ieq 'cscript.exe') -and
@@ -219,22 +255,175 @@ function Merge-LaunchArgs {
     return ($tokens -join ' ')
 }
 
-Write-Host '=== Antigravity Proxy Setup ===' -ForegroundColor Cyan
+Write-Host '=== Antigravity / Gemini Desktop Proxy Setup ===' -ForegroundColor Cyan
 
-# 1. Detect Antigravity installation path
-$exe = Find-AntigravityExe -HintPath $ExePath
-if (-not $exe -and -not $NonInteractive) {
-    Write-Host '[WARN] Could not auto-detect Antigravity.exe.' -ForegroundColor Yellow
-    $manual = Read-Host 'Please paste the full path to Antigravity.exe (or its folder), or press Enter to cancel'
-    if (-not [string]::IsNullOrWhiteSpace($manual)) {
-        $exe = Find-AntigravityExe -HintPath $manual
+$appSpecs = [ordered]@{
+    Antigravity = @{
+        Id                     = 'Antigravity'
+        DisplayName            = 'Antigravity'
+        ExeName                = 'Antigravity.exe'
+        ProcessName            = 'Antigravity'
+        ShortcutName           = 'Antigravity.lnk'
+        ShortcutDescription    = 'Antigravity'
+        VbsSubDir              = 'Antigravity'
+        DefaultExeRel          = 'Programs\antigravity\Antigravity.exe'
+        SyncVscodeSettings     = $true
+        CheckAntigravityExtras = $true
+        PreferParentStub       = $false
+        UninstallFilter        = { $_.DisplayName -like '*Antigravity*' }
+        CommonPaths            = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
+            (Join-Path $env:ProgramFiles 'Antigravity\Antigravity.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Antigravity\Antigravity.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Antigravity\Antigravity.exe')
+        )
+    }
+    Gemini = @{
+        Id                     = 'Gemini'
+        DisplayName            = 'Gemini Desktop'
+        ExeName                = 'Gemini.exe'
+        ProcessName            = 'Gemini'
+        ShortcutName           = 'Gemini.lnk'
+        ShortcutDescription    = 'Gemini'
+        VbsSubDir              = 'gemini'
+        DefaultExeRel          = 'Google\Gemini\Gemini.exe'
+        SyncVscodeSettings     = $false
+        CheckAntigravityExtras = $false
+        PreferParentStub       = $true
+        UninstallFilter        = { $_.DisplayName -eq 'Gemini' -or $_.DisplayName -like 'Gemini *' -or $_.DisplayName -like '*Google Gemini*' }
+        CommonPaths            = @(
+            (Join-Path $env:LOCALAPPDATA 'Google\Gemini\Gemini.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Gemini\Gemini.exe'),
+            (Join-Path $env:ProgramFiles 'Google\Gemini\Gemini.exe'),
+            (Join-Path $env:ProgramFiles 'Gemini\Gemini.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Google\Gemini\Gemini.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Gemini\Gemini.exe')
+        )
     }
 }
-if (-not $exe) {
-    throw 'Antigravity.exe not found. Please install Antigravity or pass -ExePath "C:\path\to\Antigravity.exe".'
+
+# 1. Detect installed applications (Antigravity & Gemini Desktop) and select target(s)
+$antigravityHint = ''
+$geminiHint = $GeminiExePath
+$inferredApp = $App
+
+if (-not [string]::IsNullOrWhiteSpace($ExePath)) {
+    if ($inferredApp -eq 'Gemini' -and [string]::IsNullOrWhiteSpace($geminiHint)) {
+        $geminiHint = $ExePath
+    } elseif ([string]::IsNullOrWhiteSpace($inferredApp) -and [string]::IsNullOrWhiteSpace($geminiHint) -and
+        ($ExePath.Trim().Trim('"') -match '(?:^|[\\/])Gemini(?:\.exe)?$')) {
+        $geminiHint = $ExePath
+        $inferredApp = 'Gemini'
+    } else {
+        $antigravityHint = $ExePath
+        if ([string]::IsNullOrWhiteSpace($inferredApp)) {
+            $inferredApp = if (-not [string]::IsNullOrWhiteSpace($geminiHint)) { 'All' } else { 'Antigravity' }
+        }
+    }
+} elseif ([string]::IsNullOrWhiteSpace($inferredApp) -and -not [string]::IsNullOrWhiteSpace($geminiHint)) {
+    $inferredApp = 'Gemini'
 }
-$appDir = Split-Path -Parent $exe
-Write-Host "[OK] Antigravity detected: $exe" -ForegroundColor Green
+
+$detectedExes = [ordered]@{}
+$detectedExes['Antigravity'] = Find-AppExe -AppSpec $appSpecs['Antigravity'] -HintPath $antigravityHint
+$detectedExes['Gemini'] = Find-AppExe -AppSpec $appSpecs['Gemini'] -HintPath $geminiHint
+
+foreach ($appId in @('Antigravity', 'Gemini')) {
+    $spec = $appSpecs[$appId]
+    if ($detectedExes[$appId]) {
+        Write-Host "[OK] $($spec.DisplayName) detected: $($detectedExes[$appId])" -ForegroundColor Green
+    } else {
+        Write-Host "[INFO] $($spec.DisplayName) not detected." -ForegroundColor Yellow
+    }
+}
+
+$selectedAppIds = @()
+if ($inferredApp -eq 'Antigravity') {
+    $selectedAppIds = @('Antigravity')
+} elseif ($inferredApp -eq 'Gemini') {
+    $selectedAppIds = @('Gemini')
+} elseif ($inferredApp -eq 'All') {
+    $selectedAppIds = @('Antigravity', 'Gemini')
+} elseif ($NonInteractive) {
+    foreach ($appId in @('Antigravity', 'Gemini')) {
+        if ($detectedExes[$appId]) { $selectedAppIds += $appId }
+    }
+    if ($selectedAppIds.Count -eq 0) {
+        throw 'Neither Antigravity.exe nor Gemini.exe was found. Pass -ExePath or -GeminiExePath.'
+    }
+} else {
+    $hasAg = [bool]$detectedExes['Antigravity']
+    $hasGem = [bool]$detectedExes['Gemini']
+    Write-Host ''
+    Write-Host 'Select application(s) to configure:' -ForegroundColor Cyan
+    if ($hasAg -and $hasGem) {
+        Write-Host '  [1] Antigravity'
+        Write-Host '  [2] Gemini Desktop'
+        Write-Host '  [3] Both (Antigravity + Gemini Desktop) (default)'
+        $appAns = (Read-Host 'Enter 1, 2, or 3 (Press Enter for 3)').Trim()
+        switch ($appAns) {
+            '1' { $selectedAppIds = @('Antigravity') }
+            '2' { $selectedAppIds = @('Gemini') }
+            default { $selectedAppIds = @('Antigravity', 'Gemini') }
+        }
+    } elseif ($hasAg) {
+        Write-Host '  [1] Antigravity (default)'
+        Write-Host '  [2] Gemini Desktop (enter path manually)'
+        Write-Host '  [3] Both (enter Gemini Desktop path manually)'
+        $appAns = (Read-Host 'Enter 1, 2, or 3 (Press Enter for 1)').Trim()
+        switch ($appAns) {
+            '2' { $selectedAppIds = @('Gemini') }
+            '3' { $selectedAppIds = @('Antigravity', 'Gemini') }
+            default { $selectedAppIds = @('Antigravity') }
+        }
+    } elseif ($hasGem) {
+        Write-Host '  [1] Gemini Desktop (default)'
+        Write-Host '  [2] Antigravity (enter path manually)'
+        Write-Host '  [3] Both (enter Antigravity path manually)'
+        $appAns = (Read-Host 'Enter 1, 2, or 3 (Press Enter for 1)').Trim()
+        switch ($appAns) {
+            '2' { $selectedAppIds = @('Antigravity') }
+            '3' { $selectedAppIds = @('Antigravity', 'Gemini') }
+            default { $selectedAppIds = @('Gemini') }
+        }
+    } else {
+        Write-Host '[WARN] Neither Antigravity.exe nor Gemini.exe could be auto-detected.' -ForegroundColor Yellow
+        Write-Host '  [1] Antigravity (enter path manually)'
+        Write-Host '  [2] Gemini Desktop (enter path manually)'
+        Write-Host '  [3] Both (enter paths manually)'
+        $appAns = (Read-Host 'Enter 1, 2, or 3 (Press Enter to cancel)').Trim()
+        switch ($appAns) {
+            '1' { $selectedAppIds = @('Antigravity') }
+            '2' { $selectedAppIds = @('Gemini') }
+            '3' { $selectedAppIds = @('Antigravity', 'Gemini') }
+            default { throw 'Setup cancelled: no application selected.' }
+        }
+    }
+}
+
+$selectedTargets = @()
+foreach ($appId in $selectedAppIds) {
+    $spec = $appSpecs[$appId]
+    $exe = $detectedExes[$appId]
+    if (-not $exe -and -not $NonInteractive) {
+        Write-Host "[WARN] Could not auto-detect $($spec.ExeName)." -ForegroundColor Yellow
+        $manual = Read-Host "Please paste the full path to $($spec.ExeName) (or its folder), or press Enter to cancel"
+        if (-not [string]::IsNullOrWhiteSpace($manual)) {
+            $exe = Find-AppExe -AppSpec $spec -HintPath $manual
+        }
+    }
+    if (-not $exe) {
+        $hintFlag = if ($appId -eq 'Gemini') { '-GeminiExePath' } else { '-ExePath' }
+        throw "$($spec.ExeName) not found. Please install $($spec.DisplayName) or pass $hintFlag `"C:\path\to\$($spec.ExeName)`"."
+    }
+    $selectedTargets += @{
+        Spec    = $spec
+        ExePath = $exe
+        AppDir  = (Split-Path -Parent $exe)
+    }
+}
+$targetLabel = ($selectedTargets | ForEach-Object { $_.Spec.DisplayName }) -join ' & '
+Write-Host "[INFO] Target application(s): $targetLabel" -ForegroundColor Cyan
 
 # 2. Detect Windows system proxy & active local ports
 $inetKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
@@ -294,9 +483,9 @@ if ([string]::IsNullOrWhiteSpace($selectedMode)) {
         $selectedMode = 'System'
     } else {
         Write-Host ''
-        Write-Host 'Select proxy mode for Antigravity:' -ForegroundColor Cyan
+        Write-Host "Select proxy mode for ${targetLabel}:" -ForegroundColor Cyan
         Write-Host '  [1] Follow Windows System Proxy (default; auto-tracks port changes / on-off)'
-        Write-Host '  [2] Dedicated Proxy for Antigravity Only (leave Windows system proxy untouched)'
+        Write-Host "  [2] Dedicated Proxy for $targetLabel Only (leave Windows system proxy untouched)"
         $modeAns = Read-Host 'Enter 1 or 2 (Press Enter for 1)'
         if ($modeAns.Trim() -eq '2') {
             $selectedMode = 'Dedicated'
@@ -326,7 +515,7 @@ if ($selectedMode -eq 'Dedicated') {
             $ep = $null
             while (-not $ep) {
                 if ($suggested) {
-                    $ans = Read-Host "Enter dedicated proxy port or IP:Port for Antigravity (Press Enter for $suggested)"
+                    $ans = Read-Host "Enter dedicated proxy port or IP:Port for $targetLabel (Press Enter for $suggested)"
                     if ([string]::IsNullOrWhiteSpace($ans)) { $ans = $suggested }
                 } else {
                     $ans = Read-Host 'Enter dedicated proxy port (e.g. 7890) or IP:Port (e.g. 192.168.1.10:7890)'
@@ -341,7 +530,7 @@ if ($selectedMode -eq 'Dedicated') {
     $dedicatedProxy = $ep.Normalized
     $ok = Test-TcpPort -HostName $ep.Host -PortNum $ep.Port
     if ($ok) {
-        Write-Host "[OK] Dedicated proxy for Antigravity: $dedicatedProxy (reachable; Windows system proxy untouched)" -ForegroundColor Green
+        Write-Host "[OK] Dedicated proxy for ${targetLabel}: $dedicatedProxy (reachable; Windows system proxy untouched)" -ForegroundColor Green
     } else {
         Write-Host "[WARN] Dedicated proxy set to $dedicatedProxy (not reachable right now; Windows system proxy untouched)" -ForegroundColor Yellow
     }
@@ -391,18 +580,12 @@ if ($selectedMode -eq 'Dedicated') {
     }
 }
 
-# 4. Generate self-contained launch-with-sysproxy.vbs
-$defaultExe = Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'
-$vbsExeExpr = if ($exe -ieq $defaultExe) {
-    'sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe")'
-} else {
-    '"' + $exe + '"'
-}
-
+# 4. Self-contained launch-with-sysproxy.vbs template
 $vbsTemplate = @'
 Option Explicit
 
 Const DEDICATED_PROXY = "__DEDICATED_PROXY__"
+Const SYNC_VSCODE_SETTINGS = __SYNC_VSCODE_SETTINGS__
 
 Dim sh, fso, env, proxyEnable, proxyServer, httpProxy, httpsProxy, socksProxy
 Dim parts, part, eqPos, k, v, exePath, cmd, i, arg, dedicatedHostPort, hasProxyFlag
@@ -600,14 +783,16 @@ Sub UpdateSettingsJson(filePath, proxyUrl)
 End Sub
 
 Dim appData, proxyUrlForJson
-appData = sh.ExpandEnvironmentStrings("%APPDATA%")
-If Len(httpProxy) > 0 Then
-    proxyUrlForJson = "http://" & httpProxy
-Else
-    proxyUrlForJson = ""
+If SYNC_VSCODE_SETTINGS Then
+    appData = sh.ExpandEnvironmentStrings("%APPDATA%")
+    If Len(httpProxy) > 0 Then
+        proxyUrlForJson = "http://" & httpProxy
+    Else
+        proxyUrlForJson = ""
+    End If
+    UpdateSettingsJson appData & "\Antigravity\User\settings.json", proxyUrlForJson
+    UpdateSettingsJson appData & "\Antigravity IDE\User\settings.json", proxyUrlForJson
 End If
-UpdateSettingsJson appData & "\Antigravity\User\settings.json", proxyUrlForJson
-UpdateSettingsJson appData & "\Antigravity IDE\User\settings.json", proxyUrlForJson
 
 Function FormatCmdArg(rawArg)
     Dim s, reQuote, reTrail
@@ -646,75 +831,111 @@ sh.CurrentDirectory = fso.GetParentFolderName(exePath)
 sh.Run cmd, 1, False
 '@
 
-$dstDir = Join-Path $env:APPDATA 'Antigravity'
-if (-not (Test-Path -LiteralPath $dstDir)) {
-    New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
-}
-$vbsPath = Join-Path $dstDir 'launch-with-sysproxy.vbs'
-$vbsBody = $vbsTemplate.Replace('__DEDICATED_PROXY__', $dedicatedProxy).Replace('__EXE_EXPR__', $vbsExeExpr)
-[System.IO.File]::WriteAllText($vbsPath, $vbsBody, [System.Text.Encoding]::ASCII)
-
-# 5. Backup and create/update Start Menu and Desktop shortcuts
+# 5. Generate VBS launcher(s) and backup/update Start Menu & Desktop shortcuts
 $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 if (-not (Test-Path -LiteralPath $startMenuDir)) {
     New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
 }
-$startMenuLnk = Join-Path $startMenuDir 'Antigravity.lnk'
-$desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Antigravity.lnk'
-
-if ((Test-Path -LiteralPath $startMenuLnk) -and -not (Test-Path -LiteralPath "$startMenuLnk.bak")) {
-    Copy-Item -LiteralPath $startMenuLnk -Destination "$startMenuLnk.bak"
-}
-
+$desktopDir = [Environment]::GetFolderPath('Desktop')
 $sh = New-Object -ComObject WScript.Shell
-$argChunks = New-Object System.Collections.Generic.List[string]
-if (-not [string]::IsNullOrWhiteSpace($ExtraArgs)) {
-    $argChunks.Add($ExtraArgs)
-}
-if (-not $NoPreserveArgs) {
-    foreach ($existingPath in @($startMenuLnk, $desktopLnk)) {
-        if (Test-Path -LiteralPath $existingPath) {
-            try {
-                $existingSc = $sh.CreateShortcut($existingPath)
-                $extracted = Extract-CustomLaunchArgs -TargetPath ([string]$existingSc.TargetPath) -RawArguments ([string]$existingSc.Arguments)
-                if ($extracted) { $argChunks.Add($extracted) }
-            } catch {}
-        }
-    }
-    try {
-        $uriCmd = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\antigravity\shell\open\command' -ErrorAction SilentlyContinue).'(default)'
-        if ($uriCmd -and $uriCmd -match '(?:^|\s)(--remote-debugging-port(?:=\S+|\s+\d+)?)') {
-            $argChunks.Add($Matches[1])
-        }
-    } catch {}
-    if ($env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\config\plugins\usage-monitor'))) {
-        $argChunks.Add('--remote-debugging-port=0')
-    }
-}
-$mergedExtraArgs = Merge-LaunchArgs -ArgChunks $argChunks.ToArray()
-$finalShortcutArgs = if ($mergedExtraArgs) { "`"$vbsPath`" $mergedExtraArgs" } else { "`"$vbsPath`"" }
 $sysDir = [Environment]::GetFolderPath('System')
 $wscriptExe = if ($sysDir) { Join-Path $sysDir 'wscript.exe' } else { 'C:\Windows\System32\wscript.exe' }
 
-foreach ($path in @($startMenuLnk, $desktopLnk)) {
-    $lnk = $sh.CreateShortcut($path)
-    $lnk.TargetPath = $wscriptExe
-    $lnk.Arguments = $finalShortcutArgs
-    $lnk.WorkingDirectory = $appDir
-    $lnk.IconLocation = "$exe,0"
-    $lnk.Description = 'Antigravity'
-    $lnk.Save()
+$results = @()
+foreach ($target in $selectedTargets) {
+    $spec = $target.Spec
+    $exe = $target.ExePath
+    $appDir = $target.AppDir
+
+    $defaultExe = Join-Path $env:LOCALAPPDATA $spec.DefaultExeRel
+    $vbsExeExpr = if ($exe -ieq $defaultExe) {
+        'sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\' + $spec.DefaultExeRel + '")'
+    } else {
+        '"' + $exe + '"'
+    }
+    $syncFlag = if ($spec.SyncVscodeSettings) { 'True' } else { 'False' }
+
+    $dstDir = Join-Path $env:APPDATA $spec.VbsSubDir
+    if (-not (Test-Path -LiteralPath $dstDir)) {
+        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+    }
+    $vbsPath = Join-Path $dstDir 'launch-with-sysproxy.vbs'
+    $vbsBody = $vbsTemplate.
+        Replace('__DEDICATED_PROXY__', $dedicatedProxy).
+        Replace('__SYNC_VSCODE_SETTINGS__', $syncFlag).
+        Replace('__EXE_EXPR__', $vbsExeExpr)
+    [System.IO.File]::WriteAllText($vbsPath, $vbsBody, [System.Text.Encoding]::ASCII)
+
+    $startMenuLnk = Join-Path $startMenuDir $spec.ShortcutName
+    $desktopLnk = Join-Path $desktopDir $spec.ShortcutName
+
+    if ((Test-Path -LiteralPath $startMenuLnk) -and -not (Test-Path -LiteralPath "$startMenuLnk.bak")) {
+        Copy-Item -LiteralPath $startMenuLnk -Destination "$startMenuLnk.bak"
+    }
+
+    $argChunks = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($ExtraArgs)) {
+        $argChunks.Add($ExtraArgs)
+    }
+    if (-not $NoPreserveArgs) {
+        foreach ($existingPath in @($startMenuLnk, $desktopLnk)) {
+            if (Test-Path -LiteralPath $existingPath) {
+                try {
+                    $existingSc = $sh.CreateShortcut($existingPath)
+                    $extracted = Extract-CustomLaunchArgs -TargetPath ([string]$existingSc.TargetPath) -RawArguments ([string]$existingSc.Arguments) -ExeName $spec.ExeName
+                    if ($extracted) { $argChunks.Add($extracted) }
+                } catch {}
+            }
+        }
+        if ($spec.CheckAntigravityExtras) {
+            try {
+                $uriCmd = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\antigravity\shell\open\command' -ErrorAction SilentlyContinue).'(default)'
+                if ($uriCmd -and $uriCmd -match '(?:^|\s)(--remote-debugging-port(?:=\S+|\s+\d+)?)') {
+                    $argChunks.Add($Matches[1])
+                }
+            } catch {}
+            if ($env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\config\plugins\usage-monitor'))) {
+                $argChunks.Add('--remote-debugging-port=0')
+            }
+        }
+    }
+    $mergedExtraArgs = Merge-LaunchArgs -ArgChunks $argChunks.ToArray()
+    $finalShortcutArgs = if ($mergedExtraArgs) { "`"$vbsPath`" $mergedExtraArgs" } else { "`"$vbsPath`"" }
+
+    foreach ($path in @($startMenuLnk, $desktopLnk)) {
+        $lnk = $sh.CreateShortcut($path)
+        $lnk.TargetPath = $wscriptExe
+        $lnk.Arguments = $finalShortcutArgs
+        $lnk.WorkingDirectory = $appDir
+        $lnk.IconLocation = "$exe,0"
+        $lnk.Description = $spec.ShortcutDescription
+        $lnk.Save()
+    }
+
+    $results += @{
+        DisplayName  = $spec.DisplayName
+        Exe          = $exe
+        VbsPath      = $vbsPath
+        ExtraArgs    = $mergedExtraArgs
+        StartMenuLnk = $startMenuLnk
+        DesktopLnk   = $desktopLnk
+    }
 }
 
-$modeDisplay = if ($dedicatedProxy) { "Dedicated (Antigravity Only: $dedicatedProxy)" } else { 'Follow Windows System Proxy' }
+$modeDisplay = if ($dedicatedProxy) { "Dedicated ($targetLabel Only: $dedicatedProxy)" } else { 'Follow Windows System Proxy' }
 Write-Host ''
 Write-Host '=== Setup Complete ===' -ForegroundColor Green
-Write-Host "  Antigravity : $exe"
 Write-Host "  Proxy Mode  : $modeDisplay"
-Write-Host "  Launcher VBS: $vbsPath"
-if ($mergedExtraArgs) {
-    Write-Host "  Extra Args  : $mergedExtraArgs"
+foreach ($r in $results) {
+    Write-Host ''
+    Write-Host "  [$($r.DisplayName)]" -ForegroundColor Cyan
+    Write-Host "    Executable  : $($r.Exe)"
+    Write-Host "    Launcher VBS: $($r.VbsPath)"
+    if ($r.ExtraArgs) {
+        Write-Host "    Extra Args  : $($r.ExtraArgs)"
+    }
+    Write-Host "    Start Menu  : $($r.StartMenuLnk)"
+    Write-Host "    Desktop     : $($r.DesktopLnk)"
 }
-Write-Host "  Start Menu  : $startMenuLnk"
-Write-Host "  Desktop     : $desktopLnk"
-Write-Host 'Tip: If Antigravity is currently running, Quit it from the system tray icon, then relaunch via the shortcut.' -ForegroundColor Cyan
+Write-Host ''
+Write-Host "Tip: If $targetLabel is currently running, Quit it from the system tray icon, then relaunch via the shortcut." -ForegroundColor Cyan

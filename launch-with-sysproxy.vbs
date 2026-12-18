@@ -1,6 +1,7 @@
 Option Explicit
 
 Const DEDICATED_PROXY = ""
+Const SYNC_VSCODE_SETTINGS = True
 
 Dim sh, fso, env, proxyEnable, proxyServer, httpProxy, httpsProxy, socksProxy
 Dim parts, part, eqPos, k, v, exePath, cmd, i, arg, dedicatedHostPort, hasProxyFlag
@@ -198,14 +199,16 @@ Sub UpdateSettingsJson(filePath, proxyUrl)
 End Sub
 
 Dim appData, proxyUrlForJson
-appData = sh.ExpandEnvironmentStrings("%APPDATA%")
-If Len(httpProxy) > 0 Then
-    proxyUrlForJson = "http://" & httpProxy
-Else
-    proxyUrlForJson = ""
+If SYNC_VSCODE_SETTINGS Then
+    appData = sh.ExpandEnvironmentStrings("%APPDATA%")
+    If Len(httpProxy) > 0 Then
+        proxyUrlForJson = "http://" & httpProxy
+    Else
+        proxyUrlForJson = ""
+    End If
+    UpdateSettingsJson appData & "\Antigravity\User\settings.json", proxyUrlForJson
+    UpdateSettingsJson appData & "\Antigravity IDE\User\settings.json", proxyUrlForJson
 End If
-UpdateSettingsJson appData & "\Antigravity\User\settings.json", proxyUrlForJson
-UpdateSettingsJson appData & "\Antigravity IDE\User\settings.json", proxyUrlForJson
 
 Function FormatCmdArg(rawArg)
     Dim s, reQuote, reTrail
