@@ -267,9 +267,10 @@ $appSpecs = [ordered]@{
         ShortcutDescription    = 'Antigravity'
         VbsSubDir              = 'Antigravity'
         DefaultExeRel          = 'Programs\antigravity\Antigravity.exe'
-        SyncVscodeSettings     = $true
-        CheckAntigravityExtras = $true
-        PreferParentStub       = $false
+        SyncVscodeSettings              = $true
+        CheckAntigravityExtras          = $true
+        PreferParentStub                = $false
+        EnableGeminiNativeProxyResolver = $false
         UninstallFilter        = { $_.DisplayName -like '*Antigravity*' }
         CommonPaths            = @(
             (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
@@ -287,9 +288,10 @@ $appSpecs = [ordered]@{
         ShortcutDescription    = 'Gemini'
         VbsSubDir              = 'gemini'
         DefaultExeRel          = 'Google\Gemini\Gemini.exe'
-        SyncVscodeSettings     = $false
-        CheckAntigravityExtras = $false
-        PreferParentStub       = $true
+        SyncVscodeSettings              = $false
+        CheckAntigravityExtras          = $false
+        PreferParentStub                = $true
+        EnableGeminiNativeProxyResolver = $true
         UninstallFilter        = { $_.DisplayName -eq 'Gemini' -or $_.DisplayName -like 'Gemini *' -or $_.DisplayName -like '*Google Gemini*' }
         CommonPaths            = @(
             (Join-Path $env:LOCALAPPDATA 'Google\Gemini\Gemini.exe'),
@@ -912,13 +914,25 @@ foreach ($target in $selectedTargets) {
         $lnk.Save()
     }
 
+    $enabledNativeProxyResolver = $false
+    if ($spec.EnableGeminiNativeProxyResolver) {
+        $geminiRegKey = 'HKCU:\Software\Google\GeminiApp'
+        if (-not (Test-Path -LiteralPath $geminiRegKey)) {
+            New-Item -Path $geminiRegKey -Force | Out-Null
+        }
+        New-ItemProperty -LiteralPath $geminiRegKey -Name 'EnableProxyResolver' -Value 1 -PropertyType DWord -Force | Out-Null
+        $enabledNativeProxyResolver = $true
+    }
+
     $results += @{
-        DisplayName  = $spec.DisplayName
-        Exe          = $exe
-        VbsPath      = $vbsPath
-        ExtraArgs    = $mergedExtraArgs
-        StartMenuLnk = $startMenuLnk
-        DesktopLnk   = $desktopLnk
+        Id                         = $spec.Id
+        DisplayName                = $spec.DisplayName
+        Exe                        = $exe
+        VbsPath                    = $vbsPath
+        ExtraArgs                  = $mergedExtraArgs
+        StartMenuLnk               = $startMenuLnk
+        DesktopLnk                 = $desktopLnk
+        EnabledNativeProxyResolver = $enabledNativeProxyResolver
     }
 }
 
@@ -926,11 +940,16 @@ $modeDisplay = if ($dedicatedProxy) { "Dedicated ($targetLabel Only: $dedicatedP
 Write-Host ''
 Write-Host '=== Setup Complete ===' -ForegroundColor Green
 Write-Host "  Proxy Mode  : $modeDisplay"
+$includedGemini = $false
 foreach ($r in $results) {
+    if ($r.Id -eq 'Gemini') { $includedGemini = $true }
     Write-Host ''
     Write-Host "  [$($r.DisplayName)]" -ForegroundColor Cyan
     Write-Host "    Executable  : $($r.Exe)"
     Write-Host "    Launcher VBS: $($r.VbsPath)"
+    if ($r.EnabledNativeProxyResolver) {
+        Write-Host '    OAuth Proxy : HKCU\Software\Google\GeminiApp\EnableProxyResolver = 1'
+    }
     if ($r.ExtraArgs) {
         Write-Host "    Extra Args  : $($r.ExtraArgs)"
     }
@@ -938,4 +957,7 @@ foreach ($r in $results) {
     Write-Host "    Desktop     : $($r.DesktopLnk)"
 }
 Write-Host ''
+if ($includedGemini -and $dedicatedProxy) {
+    Write-Host '[NOTE] Gemini Desktop native OAuth sign-in/token refresh reads Windows system proxy (EnableProxyResolver = 1) rather than dedicated proxy flags. Ensure Windows system proxy is enabled when signing in (or use -Mode System).' -ForegroundColor Yellow
+}
 Write-Host "Tip: If $targetLabel is currently running, Quit it from the system tray icon, then relaunch via the shortcut." -ForegroundColor Cyan

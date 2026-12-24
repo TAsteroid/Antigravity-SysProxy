@@ -62,7 +62,8 @@ namespace AntigravityProxySetup
                 ShortcutState = ShortcutConfigState.Missing,
                 ExistingDedicatedProxy = "",
                 HasBackupShortcut = false,
-                HasVbsLauncher = false
+                HasVbsLauncher = false,
+                HasNativeProxyResolverEnabled = spec.EnableGeminiNativeProxyResolver && ShortcutManager.IsGeminiNativeProxyResolverEnabled()
             };
 
             string startMenuDir = ShortcutManager.GetStartMenuProgramsDir();

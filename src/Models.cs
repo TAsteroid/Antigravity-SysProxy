@@ -38,6 +38,7 @@ namespace AntigravityProxySetup
         public bool SyncVscodeSettings { get; private set; }
         public bool CheckAntigravityExtras { get; private set; }
         public bool PreferParentStub { get; private set; }
+        public bool EnableGeminiNativeProxyResolver { get; private set; }
         public Func<string, bool> UninstallNameMatcher { get; private set; }
         public string[] CommonPaths { get; private set; }
 
@@ -66,6 +67,7 @@ namespace AntigravityProxySetup
                 SyncVscodeSettings = true,
                 CheckAntigravityExtras = true,
                 PreferParentStub = false,
+                EnableGeminiNativeProxyResolver = false,
                 UninstallNameMatcher = delegate(string displayName)
                 {
                     return !string.IsNullOrEmpty(displayName) &&
@@ -101,6 +103,7 @@ namespace AntigravityProxySetup
                 SyncVscodeSettings = false,
                 CheckAntigravityExtras = false,
                 PreferParentStub = true,
+                EnableGeminiNativeProxyResolver = true,
                 UninstallNameMatcher = delegate(string displayName)
                 {
                     if (string.IsNullOrEmpty(displayName)) return false;
@@ -164,12 +167,14 @@ namespace AntigravityProxySetup
         public string ExistingLaunchArgs { get; set; }
         public bool HasBackupShortcut { get; set; }
         public bool HasVbsLauncher { get; set; }
+        public bool HasNativeProxyResolverEnabled { get; set; }
         public bool CanRestore
         {
             get
             {
                 return HasBackupShortcut ||
                        HasVbsLauncher ||
+                       HasNativeProxyResolverEnabled ||
                        ShortcutState == ShortcutConfigState.ProxySystem ||
                        ShortcutState == ShortcutConfigState.ProxyDedicated;
             }
@@ -195,6 +200,7 @@ namespace AntigravityProxySetup
         public string StartMenuLnk { get; set; }
         public string DesktopLnk { get; set; }
         public bool CreatedBackup { get; set; }
+        public bool EnabledNativeProxyResolver { get; set; }
     }
 
     public sealed class RestoreResult

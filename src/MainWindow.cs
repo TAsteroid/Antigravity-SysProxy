@@ -1146,6 +1146,10 @@ namespace AntigravityProxySetup
                     sb.AppendLine("[" + r.Spec.GetDisplayName(Localization.IsZh) + "]");
                     sb.AppendLine("  EXE: " + r.ExePath);
                     sb.AppendLine("  VBS: " + r.VbsPath);
+                    if (r.EnabledNativeProxyResolver)
+                    {
+                        sb.AppendLine("  " + Localization.T("ApplyGeminiNativeProxyLabel"));
+                    }
                     if (!string.IsNullOrEmpty(r.ExtraArgs))
                     {
                         sb.AppendLine("  Args: " + r.ExtraArgs);
@@ -1156,6 +1160,11 @@ namespace AntigravityProxySetup
                 }
 
                 sb.AppendLine(Localization.T("ApplyTrayTip"));
+                if (includedGemini && mode == ProxyMode.Dedicated)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine(Localization.T("ApplyGeminiDedicatedNote"));
+                }
                 if (includedGemini)
                 {
                     sb.AppendLine();

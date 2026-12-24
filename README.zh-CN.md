@@ -12,7 +12,7 @@
 | :--- | :--- |
 | `AntigravityProxySetup.exe` *(Release / `build.ps1`)* | **单文件 Windows 图形界面配置工具**（约 100 KB，Windows 10/11 零依赖开箱即用；由 `build.ps1` 编译 `src/` 并内嵌 `launch-with-sysproxy.vbs` 生成）：自动检测 Antigravity 与 Gemini 桌面端、并行扫描本地代理端口（点击填入）、在线测试代理连通性、支持中/英文切换、**一键应用配置** 与 **一键还原**。 |
 | `build.ps1` 与 `src/` | 零依赖本地构建脚本（直接调用 Windows 系统自带的 `.NET Framework 4.x` `csc.exe`）及 C# WPF 源码。 |
-| `install.ps1` | **自包含命令行/脚本一键安装程序**（已内嵌启动脚本逻辑，单独拷贝这一份 `.ps1` 文件到别的电脑也能运行）：<br>1. 自动检测 `Antigravity.exe` 和 `Gemini.exe` 安装位置（依次检查 `-ExePath` / `-GeminiExePath`、已有快捷方式、运行进程、卸载注册表、默认/常见目录与 `PATH`，并自动将 Gemini 的版本子目录 `app-*` 归一到顶层入口程序，未找到时支持手动输入），随后询问用户配置 **Antigravity**、**Gemini 桌面端** 还是 **两者同时配置**；<br>2. 自动检测当前 Windows 系统代理状态与端口连通性，并扫描本地常见代理端口（`7890`、`7897`、`7891`、`10809`、`10808`、`1080`、`1081`、`8080`、`8888`、`20171`、`2080`）；<br>3. 让用户自由选择 **模式 1（跟随系统代理）** 或 **模式 2（仅所选应用单独走代理）**，并支持填写纯端口号（如 `7890`）或自定义 `IP:端口`（如 `192.168.1.10:7890`）；<br>4. 分别生成 `%APPDATA%\Antigravity\launch-with-sysproxy.vbs` 和/或 `%APPDATA%\gemini\launch-with-sysproxy.vbs`；<br>5. 备份原开始菜单快捷方式（`.bak`），并在桌面与开始菜单生成新的 `Antigravity.lnk` / `Gemini.lnk`（自动保留已有插件或自定义启动参数，例如 Antigravity 下 `antigravity-usage-monitor` 所需的 `--remote-debugging-port=0`）。 |
+| `install.ps1` | **自包含命令行/脚本一键安装程序**（已内嵌启动脚本逻辑，单独拷贝这一份 `.ps1` 文件到别的电脑也能运行）：<br>1. 自动检测 `Antigravity.exe` 和 `Gemini.exe` 安装位置（依次检查 `-ExePath` / `-GeminiExePath`、已有快捷方式、运行进程、卸载注册表、默认/常见目录与 `PATH`，并自动将 Gemini 的版本子目录 `app-*` 归一到顶层入口程序，未找到时支持手动输入），随后询问用户配置 **Antigravity**、**Gemini 桌面端** 还是 **两者同时配置**；<br>2. 自动检测当前 Windows 系统代理状态与端口连通性，并扫描本地常见代理端口（`7890`、`7897`、`7891`、`10809`、`10808`、`1080`、`1081`、`8080`、`8888`、`20171`、`2080`）；<br>3. 让用户自由选择 **模式 1（跟随系统代理）** 或 **模式 2（仅所选应用单独走代理）**，并支持填写纯端口号（如 `7890`）或自定义 `IP:端口`（如 `192.168.1.10:7890`）；<br>4. 分别生成 `%APPDATA%\Antigravity\launch-with-sysproxy.vbs` 和/或 `%APPDATA%\gemini\launch-with-sysproxy.vbs`，并在配置 Gemini 时自动启用官方原生代理解析器（`HKCU\Software\Google\GeminiApp\EnableProxyResolver = 1`），解决登录完跳回登录选项的问题；<br>5. 备份原开始菜单快捷方式（`.bak`），并在桌面与开始菜单生成新的 `Antigravity.lnk` / `Gemini.lnk`（自动保留已有插件或自定义启动参数，例如 Antigravity 下 `antigravity-usage-monitor` 所需的 `--remote-debugging-port=0`）。 |
 | `launch-with-sysproxy.vbs` | 代理启动脚本（由 `AntigravityProxySetup.exe` / `install.ps1` 自动生成到 `%APPDATA%\Antigravity\` 和/或 `%APPDATA%\gemini\`，同时在编译 `.exe` 时作为内嵌资源打包）：注入 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`，在 `SYNC_VSCODE_SETTINGS = True` 时以**非覆盖合并方式**同步 Antigravity 的 `settings.json`（Gemini 桌面端跳过此步），在独立模式下还会附加 `--proxy-server` 启动目标程序。 |
 | `README.md` | 英文使用指南。 |
 | `README.zh-CN.md` | 简体中文使用指南（本文件）。 |
@@ -26,6 +26,7 @@
 2. **模式 2：仅所选应用单独走代理（不改系统代理）**
    - **完全不动 Windows 系统代理**（电脑上其他软件保持直连或保留原有设置）。
    - 让 Antigravity（包括后台 `language_server.exe`、MCP 插件和内置浏览器）和/或 Gemini 桌面端（Electron/Chromium 与 `GeminiConnector.exe`）固定走你指定的本机端口或局域网/宿主机 `IP:端口`——适合平时不开系统代理、靠浏览器插件分流或虚拟机连宿主机的场景。
+   - **Gemini 桌面端提示**：Gemini 桌面端的原生 OAuth 登录与 Token 刷新（`gemini_native.node` / `ArgoLib`）通过 `EnableProxyResolver = 1` 直接读取 Windows 系统代理，不读取 `--proxy-server` 或 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量。若不开 TUN 模式且需要登录/刷新账号，建议给 Gemini 选用 **模式 1（跟随系统代理）**，或在登录时开启 Windows 系统代理。
 
 ## 新电脑使用步骤
 
@@ -78,6 +79,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -App Antigravity -ExtraAr
    不写死用户名，支持自动探测非默认安装位置的 `Antigravity.exe` 和 `Gemini.exe`（对 Gemini 的 `app-*` 版本子目录会自动指向顶层入口 `Gemini.exe`，避免应用自动更新后快捷方式失效）。
 4. **兼容插件与自定义启动参数**：
    安装或重跑配置时会自动继承并去重保留已有启动参数（如 `antigravity-usage-monitor` 依赖的 `--remote-debugging-port=0`），`launch-with-sysproxy.vbs` 也会原样转发常规启动开关给 `Antigravity.exe`。
+5. **根治 Gemini 桌面端登录完跳回登录页**：
+   Gemini 桌面端原生 `libcurl` OAuth 模块默认会设置 `CURLOPT_NOPROXY = "*"` 忽略代理环境变量。配置 Gemini 时会自动写入官方支持的用户级注册表开关 `HKCU\Software\Google\GeminiApp\EnableProxyResolver = 1`（`REG_DWORD`，无需管理员权限），让原生 OAuth 走 Windows 系统代理；点击「还原此应用」时会一并清理该键值。
 
 ## 注意事项与还原方法
 
@@ -89,7 +92,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -App Antigravity -ExtraAr
   - **手动还原**：
     1. 删除桌面的 `Antigravity.lnk` 和/或 `Gemini.lnk`；
     2. 打开 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\`，删除更新后的 `.lnk` 文件，把 `Antigravity.lnk.bak` / `Gemini.lnk.bak` 重命名回对应的 `.lnk`；
-    3. 删除 `%APPDATA%\Antigravity\launch-with-sysproxy.vbs` 和/或 `%APPDATA%\gemini\launch-with-sysproxy.vbs`。
+    3. 删除 `%APPDATA%\Antigravity\launch-with-sysproxy.vbs` 和/或 `%APPDATA%\gemini\launch-with-sysproxy.vbs`；
+    4. *（仅 Gemini）* 在注册表编辑器中删除 `HKCU\Software\Google\GeminiApp` 下的 `EnableProxyResolver` 值（使用界面「还原此应用」时会自动清理）。
 
 ## 本地从源码构建
 无需安装 Visual Studio 或额外的 .NET SDK，`build.ps1` 直接调用 Windows 内置 `.NET Framework 4.x` 的 `csc.exe` 编译：

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace AntigravityProxySetup
 {
@@ -16,6 +17,66 @@ namespace AntigravityProxySetup
 
     public static class ShortcutManager
     {
+        public const string GeminiAppRegSubKey = @"Software\Google\GeminiApp";
+        public const string GeminiProxyResolverValueName = "EnableProxyResolver";
+
+        public static bool IsGeminiNativeProxyResolverEnabled(string subKeyPath = GeminiAppRegSubKey)
+        {
+            if (string.IsNullOrWhiteSpace(subKeyPath)) return false;
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(subKeyPath, false))
+                {
+                    if (key == null) return false;
+                    object val = key.GetValue(GeminiProxyResolverValueName);
+                    if (val == null) return false;
+                    return Convert.ToInt32(val) != 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void EnableGeminiNativeProxyResolver(string subKeyPath = GeminiAppRegSubKey)
+        {
+            if (string.IsNullOrWhiteSpace(subKeyPath)) return;
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(subKeyPath))
+            {
+                if (key == null)
+                {
+                    throw new InvalidOperationException(@"Failed to open HKCU\" + subKeyPath);
+                }
+                key.SetValue(GeminiProxyResolverValueName, 1, RegistryValueKind.DWord);
+            }
+        }
+
+        public static bool ClearGeminiNativeProxyResolver(string subKeyPath = GeminiAppRegSubKey)
+        {
+            if (string.IsNullOrWhiteSpace(subKeyPath)) return false;
+            bool removed = false;
+            bool shouldDeleteEmptyKey = false;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(subKeyPath, true))
+            {
+                if (key == null) return false;
+                if (key.GetValue(GeminiProxyResolverValueName) != null)
+                {
+                    key.DeleteValue(GeminiProxyResolverValueName, false);
+                    removed = true;
+                }
+                if (removed && key.ValueCount == 0 && key.SubKeyCount == 0)
+                {
+                    shouldDeleteEmptyKey = true;
+                }
+            }
+            if (shouldDeleteEmptyKey)
+            {
+                try { Registry.CurrentUser.DeleteSubKey(subKeyPath, false); } catch { }
+            }
+            return removed;
+        }
+
         public static string GetStartMenuProgramsDir()
         {
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -193,6 +254,13 @@ namespace AntigravityProxySetup
                 WriteShortcut(desktopLnk, scInfo);
             }
 
+            bool enabledNativeProxyResolver = false;
+            if (spec.EnableGeminiNativeProxyResolver)
+            {
+                EnableGeminiNativeProxyResolver();
+                enabledNativeProxyResolver = true;
+            }
+
             return new ApplyResult
             {
                 Spec = spec,
@@ -201,7 +269,8 @@ namespace AntigravityProxySetup
                 ExtraArgs = mergedArgs,
                 StartMenuLnk = startMenuLnk,
                 DesktopLnk = desktopLnk,
-                CreatedBackup = createdBackup
+                CreatedBackup = createdBackup,
+                EnabledNativeProxyResolver = enabledNativeProxyResolver
             };
         }
 
@@ -245,6 +314,13 @@ namespace AntigravityProxySetup
                 res.Actions.Add(isZh
                     ? "已删除启动脚本：" + vbsPath
                     : "Removed launcher script: " + vbsPath);
+            }
+
+            if (spec.EnableGeminiNativeProxyResolver && ClearGeminiNativeProxyResolver())
+            {
+                res.Actions.Add(isZh
+                    ? @"已清理 Gemini 原生代理解析器注册表项：HKCU\Software\Google\GeminiApp\EnableProxyResolver"
+                    : @"Removed Gemini native proxy resolver registry value: HKCU\Software\Google\GeminiApp\EnableProxyResolver");
             }
 
             if (res.Actions.Count == 0)
